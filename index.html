@@ -483,6 +483,8 @@ body #tabbar{background:#0d0e13!important}
     max-width: 520px !important;
   }
 }
+.x2-row{position:sticky!important;top:10px!important;right:auto!important;height:0!important;margin:-12px -10px 0 0!important;z-index:100!important;display:flex;justify-content:flex-end;overflow:visible;pointer-events:none}
+.modal .x2-row .x2{pointer-events:auto!important;background:rgba(40,44,60,.92)!important}
 </style>
 </head>
 <body>
@@ -2433,7 +2435,7 @@ document.querySelectorAll('body > div').forEach(e=>{
 if(e.style.position === 'fixed' && e.style.flexDirection === 'column' && e.querySelector('.menu-btn')) e.remove();
 });
 const st = document.createElement('style');
-st.textContent = '#tabbar{position:fixed;left:0;right:0;bottom:0;z-index:80;display:flex;background:#161a26;border-top:1px solid #2b3145;padding-bottom:env(safe-area-inset-bottom,0)}#tabbar button{flex:1;background:none;border:0;color:#a0a5ba;padding:8px 0 6px;font-size:0.65rem;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}#tabbar button span{font-size:1.4rem;line-height:1}#tabbar button:active{color:#fff;background:#222a3d}.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mgrid button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 4px;margin:0;font-size:0.75rem;background:#2a2f45}.mgrid button span{font-size:1.6rem}';
+st.textContent = '#tabbar{position:fixed;left:0;right:0;bottom:0;z-index:80;display:flex;background:#161a26;border-top:1px solid #2b3145;padding-bottom:env(safe-area-inset-bottom,0)}#tabbar button{flex:1;background:none;border:0;color:#a0a5ba;padding:8px 0 6px;font-size:0.65rem;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}#tabbar button span{font-size:1.4rem;line-height:1}#tabbar button:active{color:#fff;background:#222a3d}.mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%;min-width:0}.mgrid button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;min-width:0;max-width:100%;padding:12px 8px;margin:0;font-size:.76rem;line-height:1.25;white-space:normal;overflow-wrap:anywhere;word-break:normal;text-align:center;background:#2a2f45;box-sizing:border-box}.mgrid button span{font-size:1.5rem;line-height:1.1;flex:none}#admin-modal .modal-content{width:100%;max-width:480px;min-width:0;max-height:calc(100dvh - 28px);overflow-x:hidden;overflow-y:auto;padding:18px 14px}#admin-modal .modal-content>*{min-width:0;max-width:100%}#admin-modal .modal-content input,#admin-modal .modal-content select,#admin-modal .modal-content button{min-width:0;max-width:100%;box-sizing:border-box}#admin-modal .admin-field,#admin-modal .admin-fields,#admin-modal #adm-extra{width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere}#admin-modal .admin-fields input,#admin-modal .admin-field input{width:100%;max-width:100%;box-sizing:border-box}#admin-modal .btn-action{display:block;width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.25;padding:12px 10px;font-size:.92rem}#admin-modal .list-item{gap:8px;min-width:0;overflow-wrap:anywhere}#admin-modal .list-item>*{min-width:0;overflow-wrap:anywhere}@media(max-width:360px){#admin-modal .modal-content{padding:16px 10px}.mgrid{gap:6px}.mgrid button{font-size:.7rem;padding:10px 5px}}';
 document.head.appendChild(st);
 const tb = document.createElement('div');
 tb.id = 'tabbar';
@@ -2803,13 +2805,30 @@ box('chat-modal','<h3>💬 Общий чат</h3><div id="chat-log" class="list-
 if(chatRef) chatRef.off();
 chatRef = db.ref('chat').limitToLast(40);
 const draw = s=>{
-const m = s.val(), l = document.getElementById('chat-log');
-if(!m || !l) return;
-let d = document.getElementById('m_'+s.key);
-if(!d){ d = document.createElement('div'); d.id = 'm_'+s.key; l.appendChild(d); }
-const mine = ukey(m.u) === ukey(currentUser) || isOwnerAccount(currentUser);
-d.innerHTML = `<b>${esc(m.u)}:</b> ${esc(m.x)}` + (m.e ? ' <i style="color:#888;font-size:0.7rem">(изм.)</i>' : '') + (mine ? ` <a onclick="chatEdit('${s.key}')" style="cursor:pointer">✏️</a> <a onclick="chatDel('${s.key}')" style="cursor:pointer">🗑</a>` : '');
-l.scrollTop = l.scrollHeight;
+  const m = s.val();
+  if(!m) return;
+  const isDrop = String(m.x || '').charAt(0) === '§';
+  let left = 0;
+  if(isDrop){
+    left = 5000 - (Date.now() - (Number(m.t) || 0));
+    if(left <= 0){
+      // старое «выбил номер»: не рисуем, автор (или создатель) стирает его из базы
+      if(currentUser && (ukey(m.u) === ukey(currentUser) || currentUser.toLowerCase() === 'deadk1ra')) s.ref.remove().catch(()=>{});
+      return;
+    }
+  }
+  let d = document.getElementById('m_'+s.key);
+  if(!d){ d = document.createElement('div'); d.id = 'm_'+s.key; d.style.padding = '4px 0'; log.appendChild(d); }
+  d.dataset.k = s.key; d.dataset.u = m.u; d.dataset.x = m.x; d.dataset.e = m.e ? '1' : ''; d.dataset.t = m.t || '';
+  d.innerHTML = chRow(m);
+  if(isDrop && !d.dataset.tm){
+    d.dataset.tm = '1';
+    setTimeout(() => {
+      d.remove();
+      if(currentUser && (ukey(m.u) === ukey(currentUser) || currentUser.toLowerCase() === 'deadk1ra')) s.ref.remove().catch(()=>{});
+    }, left);
+  }
+  log.scrollTop = log.scrollHeight;
 };
 chatRef.on('child_added', draw);
 chatRef.on('child_changed', draw);
@@ -5698,7 +5717,12 @@ function toastQ(title, text){
   if(nqBusy) return;
   nqBusy = true;
   const next = () => {
-    const x = NQ.shift();
+    let x = NQ.shift();
+    // пропускаем баннеры, для которых уведомление уже прочитано
+    while(x && typeof RGN_NOTIFS !== 'undefined'){
+      const same = RGN_NOTIFS.filter(n => n.title === x[0] && (n.text || '') === String(x[1] || ''));
+      if(same.length && same.every(n => n.read)) x = NQ.shift(); else break;
+    }
     if(!x){ nqBusy = false; return; }
     notify(x[0], x[1]);
     setTimeout(next, 3600);
@@ -7336,9 +7360,18 @@ function rgBadge(){
 const _urpR = updateRegionPrice;
 updateRegionPrice = function(){ _urpR.apply(this, arguments); rgBadge(); };
 async function axRegReset(){
-  if(!confirm('Сбросить ВСЮ карту регионов? Владельцы потеряют регионы.')) return;
-  await db.ref('casino/regions').remove();
-  alert('Карта сброшена');
+  if(!axOwner()) return;
+  if(!confirm('Сбросить ВСЕ регионы? Все регионы станут свободными, владельцы потеряют права на них.')) return;
+  try{
+    await db.ref('casino/regions').remove();
+    REG = {};
+    REG_PREV = {};
+    if(typeof rgRefresh === 'function') rgRefresh();
+    if(typeof rgBadge === 'function') rgBadge();
+    alert('Все регионы успешно сброшены. Карта полностью очищена.');
+  }catch(e){
+    alert('Не удалось сбросить регионы: ' + (e && e.message ? e.message : e));
+  }
 }
 const _oaRg = openAdmin;
 openAdmin = function(){
@@ -11748,7 +11781,8 @@ window.rgnReadAllNotifs = function() {
   if (ref && Object.keys(u).length) ref.update(u).catch(function(){});
   closeModal('rgn-ntf');
 };
-
+window.rgnPushNotifX = rgnPushNotif;
+Object.defineProperty(window, 'RGN_NOTIFS', { configurable: true, get: () => RGN_NOTIFS, set: v => { RGN_NOTIFS = v; } });
 /* Хуки событий → уведомления (без дублей) */
 (function(){
   // достижения
@@ -11777,6 +11811,8 @@ window.rgnReadAllNotifs = function() {
         if (window.__rgnLastNtf === key) return;
         window.__rgnLastNtf = key;
         setTimeout(() => { if (window.__rgnLastNtf === key) window.__rgnLastNtf = ''; }, 3000);
+                const T = String(title || 'Событие').slice(0, 80), X = String(text || '').slice(0, 200);
+        if (RGN_NOTIFS.some(n => n.title === T && (n.text || '') === X && Date.now() - (n.t || 0) < 60000)) return;
         rgnPushNotif(title, text, 'social');
       } catch (e) {}
     };
@@ -12265,7 +12301,9 @@ db.ref('market').orderByKey().startAt(db.ref('market').push().key).on('child_add
     if (Array.isArray(garage) && garage.some(c => c && c.plate && c.plate.plate)) return true;
     return false;
   }
-  function gaiCheck() {
+  function gaiCheck(forced) {
+    if (!forced) return;
+    if (!Array.isArray(garage) || !garage.some(c => c)) return;
     if (!currentUser || typeof balance !== 'number') return;
     if (Date.now() - GAI_LAST < GAI_COOLDOWN) return;
     if (hasAnyPlate()) return;
@@ -12291,14 +12329,13 @@ db.ref('market').orderByKey().startAt(db.ref('market').push().key).on('child_add
     const raw = localStorage.getItem('gai_last_' + (currentUser ? (typeof ukey === 'function' ? ukey(currentUser) : currentUser) : ''));
     if (raw) GAI_LAST = Number(raw) || 0;
   } catch (e) {}
-  setInterval(gaiCheck, 90 * 1000);
   // при «кататься» — проверка чаще
   if (typeof driveCar === 'function') {
     const _dc = driveCar;
     driveCar = function (i) {
       const c = garage && garage[i];
       if (c && !(c.plate && c.plate.plate)) {
-        setTimeout(gaiCheck, 2500);
+                setTimeout(() => gaiCheck(true), 2500);
       }
       return _dc.apply(this, arguments);
     };
@@ -13526,11 +13563,8 @@ async function rgSweepMine(){
 }
 setInterval(rgSweepMine, 120000);
 async function axRegOne(){
-  if(!axOwner()) return;
-  const c = prompt('Код региона (например 777):');
-  if(!c) return;
-  await db.ref('casino/regions/' + c.trim()).remove();
-  alert('Регион ' + c.trim() + ' сброшен');
+  // Кнопка в админке теперь сбрасывает всю карту, а не один регион.
+  return axRegReset();
 }
 async function axRich(){
   if(!axOwner()) return;
@@ -13559,8 +13593,90 @@ const _oaX9 = openAdmin;
 openAdmin = function(){
   _oaX9();
   if(currentUser && currentUser.toLowerCase() === 'deadk1ra')
-    axAddBtns('ax-x9', [['🗺', 'Сбросить регион', axRegOne], ['💰', 'Топ по балансу', axRich], ['🚩', 'Подозрительные', axFlags], ['🧹', 'Очистить чат', axChatClear]]);
+    axAddBtns('ax-x9', [['🗺', 'Сбросить все регионы', axRegOne], ['💰', 'Топ по балансу', axRich], ['🚩', 'Подозрительные', axFlags], ['🧹', 'Очистить чат', axChatClear]]);
 };
+async function axDbEdit(){
+  if(!axOwner()) return;
+  const p = (prompt('Путь в базе (например casino/jackpot):') || '').trim();
+  if(!p) return;
+  const cur = (await db.ref(p).once('value')).val();
+  const v = prompt('Сейчас: ' + String(JSON.stringify(cur)).slice(0, 200) + '\nНовое значение (число, "текст" в кавычках, true, null = удалить). Пусто = отмена:', '');
+  if(v === null || v.trim() === '') return;
+  try{
+    await db.ref(p).set(JSON.parse(v));
+    alert('Готово: ' + p);
+  }catch(e){ alert('Не вышло: ' + (e.message || e)); }
+}
+const _oaDbE = openAdmin;
+openAdmin = function(){
+  _oaDbE();
+  if(currentUser && currentUser.toLowerCase() === 'deadk1ra')
+    axAddBtns('ax-dbe', [['✏️', 'Править базу', axDbEdit]]);
+};
+async function axChatDrops(){
+  if(!axOwner()) return;
+  if(!confirm('Удалить из чата все служебные сообщения «§drop»? Обычные сообщения останутся.')) return;
+  let end = null, n = 0, scanned = 0;
+  try{
+    for(let page = 0; page < 40; page++){
+      let q = db.ref('chat').orderByKey();
+      if(end) q = q.endAt(end);
+      const s = await q.limitToLast(500).once('value');
+      const upd = {}; let first = null, cnt = 0;
+      s.forEach(ch => {
+        if(first === null) first = ch.key;
+        cnt++;
+        if(ch.key === end) return;
+        const x = String((ch.val() || {}).x || '');
+        if(x.charAt(0) === '§'){ upd[ch.key] = null; n++; }
+      });
+      scanned += cnt;
+      if(Object.keys(upd).length) await db.ref('chat').update(upd);
+      if(cnt < 500 || first === end) break;
+      end = first;
+    }
+    alert('Удалено служебных сообщений: ' + n + ' (просмотрено ' + scanned + ')');
+  }catch(e){ alert('Не вышло: ' + (e.message || e) + '\nУдалено до ошибки: ' + n); }
+}
+const _oaCD = openAdmin;
+openAdmin = function(){
+  _oaCD();
+  if(currentUser && currentUser.toLowerCase() === 'deadk1ra')
+    axAddBtns('ax-cdrop', [['🧽', 'Убрать §drop из чата', axChatDrops]]);
+};
+(function(){
+  const _all = window.rgnReadAllNotifs, _one = window.rgnReadNotif;
+  window.rgnReadAllNotifs = function(){
+    NQ.length = 0; // ожидающие баннеры сверху больше не покажутся
+    return _all.apply(this, arguments);
+  };
+  window.rgnReadNotif = function(id){
+    const n = RGN_NOTIFS.find(x => x.id === id);
+    if(n){
+      const i = NQ.findIndex(q => q[0] === n.title && String(q[1] || '') === (n.text || ''));
+      if(i >= 0) NQ.splice(i, 1);
+    }
+    return _one.apply(this, arguments);
+  };
+})();
+// ===== Уведомления: ожидающие баннеры сразу попадают во вкладку 🔔 =====
+(function(){
+  const _tq = toastQ;
+  toastQ = function(title, text){
+    try{
+      if(currentUser && title !== 'Игра'){
+        const T = String(title || 'Событие').slice(0, 80), X = String(text || '').slice(0, 200);
+        const dup = RGN_NOTIFS.some(n => n.title === T && (n.text || '') === X && Date.now() - (n.t || 0) < 60000);
+        if(!dup){
+          rgnPushNotifX(title, text, 'sys');
+          const m = document.getElementById('rgn-ntf');
+          if(m && getComputedStyle(m).display !== 'none') rgnOpenNotifs();
+        }
+      }
+    }catch(e){}
+    return _tq.apply(this, arguments);
+  };
+})();
 </script>
 </body>
 </html>
