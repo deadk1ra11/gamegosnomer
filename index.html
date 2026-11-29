@@ -2803,8 +2803,10 @@ openChat = function(){
 if(!currentUser) return alert('Сначала войдите!');
 box('chat-modal','<h3>💬 Общий чат</h3><div id="chat-log" class="list-box" style="height:260px"></div><input id="chat-inp" placeholder="Сообщение..." maxlength="200"><button class="btn-action" onclick="sendChat()">Отправить</button>');
 if(chatRef) chatRef.off();
-chatRef = db.ref('chat').limitToLast(40);
+chatRef = db.ref('chat').limitToLast(window.CHAT_N || 100);
 const draw = s=>{
+const log = document.getElementById('chat-log');
+if(!log) return;
   const m = s.val();
   if(!m) return;
   const isDrop = String(m.x || '').charAt(0) === '§';
@@ -2874,11 +2876,32 @@ chatRef = db.ref('chat').limitToLast(40);
 const draw = s=>{
 const m = s.val();
 if(!m) return;
+const isDrop = String(m.x || '').charAt(0) === '§';
+const mine = currentUser && (ukey(m.u) === ukey(currentUser) || currentUser.toLowerCase() === 'deadk1ra');
+let left = 0;
+if(isDrop){
+left = 5000 - (Date.now() - (Number(m.t) || 0));
+if(left <= 0){
+const old = document.getElementById('m_'+s.key);
+if(old) old.remove();
+if(mine) s.ref.remove().catch(()=>{});
+return;
+}
+}
 let d = document.getElementById('m_'+s.key);
-if(!d){ d = document.createElement('div'); d.id = 'm_'+s.key; d.style.padding = '4px 0'; log.appendChild(d); }
+let atEnd = true;
+if(!d){
+  d = document.createElement('div'); d.id = 'm_'+s.key; d.style.padding = isDrop ? '0' : '4px 0';
+  const next = Array.from(log.children).find(x => x.dataset.k && x.dataset.k > s.key);
+  if(next){ log.insertBefore(d, next); atEnd = false; } else log.appendChild(d);
+}
 d.dataset.k = s.key; d.dataset.u = m.u; d.dataset.x = m.x; d.dataset.e = m.e ? '1' : ''; d.dataset.t = m.t || '';
 d.innerHTML = chRow(m);
-log.scrollTop = log.scrollHeight;
+if(isDrop && !d.dataset.tm){
+d.dataset.tm = '1';
+setTimeout(()=>{ d.remove(); if(mine) s.ref.remove().catch(()=>{}); }, left);
+}
+if(atEnd) log.scrollTop = log.scrollHeight;
 };
 chatRef.on('child_added', draw);
 chatRef.on('child_changed', draw);
@@ -5100,21 +5123,49 @@ openAdmin=function(){
 
 // 5. Кланы (базовая версия)
 const ckey=n=>n.toLowerCase().replace(/[.#$\/\[\]\s]/g,'_');
+const clAv = (c, s) => {
+ const a = c && c.av;
+ if(a && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(a)) return '<img src="' + a + '" style="width:' + s + 'px;height:' + s + 'px;border-radius:50%;object-fit:cover;flex:none;border:2px solid #3b9eff">';
+ return '<div style="width:' + s + 'px;height:' + s + 'px;border-radius:50%;flex:none;background:#2a2f45;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;border:2px solid #3b9eff">' + esc(String((c && c.name) || '?').charAt(0).toUpperCase()) + '</div>';
+};
 async function openClans(){
  if(!currentUser) return alert('Сначала войдите!');
- const me=ukey(currentUser);
- const mc=(await db.ref('uclan/'+me).once('value')).val();
- const all=(await db.ref('clans').once('value')).val()||{};
- let h='<h3>🏰 Кланы</h3>';
- if(mc&&all[mc]){
-  const c=all[mc], ms=Object.values(c.members||{});
-h+='<p><b>'+esc(c.name)+'</b> · глава: '+esc(c.ownerName)+'</p><p style="font-size:.85rem;color:#aaa">Участников: '+ms.length+'<br>'+ms.map(esc).join(', ')+'</p><button onclick="clanLeave(\''+mc+'\')" style="background:#c0392b">Покинуть клан</button>';
+ const me = ukey(currentUser);
+ const mc = (await db.ref('uclan/' + me).once('value')).val();
+ const all = (await db.ref('clans').once('value')).val() || {};
+ let h = '<h3>🏰 Кланы</h3>';
+ if(mc && all[mc]){
+  const c = all[mc], own = c.owner === me, r = own ? 'o' : (c.co === me ? 'c' : '');
+  const ms = Object.entries(c.members || {}), rq = Object.entries(c.req || {});
+  const coName = c.co && (c.members || {})[c.co];
+  h += '<div style="display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:8px">' + clAv(c, 56) + '<div><b>' + esc(c.name) + '</b><div style="font-size:.8rem;color:#aaa">Глава: ' + esc(c.ownerName) + (coName ? '<br>Совладелец: ' + esc(coName) : '') + '<br>' + ms.length + ' чел.</div></div></div>';
+  if(own) h += '<input type="file" accept="image/*" id="cl-av" style="display:none" onchange="clanAvUpload(this,\'' + mc + '\')"><button onclick="document.getElementById(\'cl-av\').click()">🖼 Сменить аватарку клана</button>';
+  if(r && rq.length){
+   h += '<p style="margin:10px 0 4px;font-size:.8rem;color:#f1c40f">Заявки (' + rq.length + ')</p>';
+   rq.forEach(([k, n]) => {
+    h += '<div class="list-item"><span>' + esc(n) + '</span><span><button onclick="clanAccept(\'' + mc + '\',\'' + k + '\')" style="width:auto;padding:6px 10px;margin:0 4px 0 0">✅</button><button onclick="clanReject(\'' + mc + '\',\'' + k + '\')" style="width:auto;padding:6px 10px;margin:0;background:#c0392b">✕</button></span></div>';
+   });
+  }
+  h += '<p style="margin:10px 0 4px;font-size:.8rem;color:#8a93b5">Участники</p>';
+  const BS = 'width:auto;padding:6px 10px;margin:0 0 0 4px';
+  ms.forEach(([k, n]) => {
+   let b = '';
+   if(own && k !== me) b += '<button onclick="clanCo(\'' + mc + '\',\'' + k + '\')" style="' + BS + '">' + (k === c.co ? 'Снять ⭐' : '⭐ Совладелец') + '</button>';
+   if(k !== me && k !== c.owner && (own || (r === 'c' && k !== c.co))) b += '<button onclick="clanKick(\'' + mc + '\',\'' + k + '\')" style="' + BS + ';background:#c0392b">Выгнать</button>';
+   h += '<div class="list-item"><span>' + esc(n) + (k === c.owner ? ' 👑' : (k === c.co ? ' ⭐' : '')) + '</span><span>' + b + '</span></div>';
+  });
+  h += '<button onclick="clanLeave(\'' + mc + '\')" style="background:#c0392b">Покинуть клан</button>';
  } else {
-  h+='<input id="cl-name" placeholder="Название клана" maxlength="20"><button onclick="clanCreate()">Создать (500 000 $)</button><p style="color:#aaa;font-size:.85rem">Или вступи:</p>';
-         Object.entries(all).forEach(([k,c])=>{ h+='<div class="list-item"><span>'+esc(c.name)+' · '+Object.keys(c.members?c.members:{}).length+' чел.</span><button onclick="clanJoin(\''+k+'\')" style="width:auto;padding:6px 12px;margin:0">Вступить</button></div>'; });
+  h += '<input id="cl-name" placeholder="Название клана" maxlength="20"><button onclick="clanCreate()">Создать (500 000 $)</button><p style="color:#aaa;font-size:.85rem">Или подай заявку:</p>';
+  Object.entries(all).forEach(([k, c]) => {
+   const sent = (c.req || {})[me];
+   h += '<div class="list-item"><span style="display:flex;gap:8px;align-items:center">' + clAv(c, 32) + '<span>' + esc(c.name) + ' · ' + Object.keys(c.members || {}).length + ' чел.</span></span>' +
+    (sent ? '<button onclick="clanCancelReq(\'' + k + '\')" style="width:auto;padding:6px 10px;margin:0;background:#555">Отозвать заявку</button>'
+          : '<button onclick="clanJoin(\'' + k + '\')" style="width:auto;padding:6px 12px;margin:0">Подать заявку</button>') + '</div>';
+  });
  }
- box('clan-modal',h);
-}
+ box('clan-modal', h);
+} 
 async function clanCreate(){
  const n=(document.getElementById('cl-name').value||'').trim();
  if(n.length<3) return alert('Название от 3 символов');
@@ -5126,13 +5177,23 @@ async function clanCreate(){
  await db.ref('clans/'+k).set({name:n,owner:me,ownerName:currentUser,members:{[me]:currentUser}});
  await db.ref('uclan/'+me).set(k); openClans();
 }
-async function clanJoin(k){ const me=ukey(currentUser); await db.ref('clans/'+k+'/members/'+me).set(currentUser); await db.ref('uclan/'+me).set(k); openClans(); }
+async function clanJoin(k){
+ const me = ukey(currentUser);
+ if((await db.ref('uclan/' + me).once('value')).val()) return alert('Ты уже в клане');
+ await db.ref('clans/' + k + '/req/' + me).set(currentUser);
+ toast('📨 Заявка отправлена'); openClans();
+}
 async function clanLeave(k){
- const me=ukey(currentUser);
- await db.ref('clans/'+k+'/members/'+me).remove(); await db.ref('uclan/'+me).remove();
- const left=(await db.ref('clans/'+k+'/members').once('value')).val();
- if(!left) await db.ref('clans/'+k).remove();
- else if((await db.ref('clans/'+k+'/owner').once('value')).val()===me){ const nk=Object.keys(left)[0]; await db.ref('clans/'+k).update({owner:nk,ownerName:left[nk]}); }
+ const me = ukey(currentUser);
+ await db.ref('clans/' + k + '/members/' + me).remove();
+ await db.ref('uclan/' + me).remove();
+ const cl = (await db.ref('clans/' + k).once('value')).val();
+ const left = (cl && cl.members) || null;
+ if(!left) await db.ref('clans/' + k).remove();
+ else if(cl.owner === me){
+  const nk = (cl.co && left[cl.co]) ? cl.co : Object.keys(left)[0];
+  await db.ref('clans/' + k).update({owner: nk, ownerName: left[nk], co: null});
+ }else if(cl.co === me) await db.ref('clans/' + k + '/co').remove();
  openClans();
 }
 (function(){
@@ -6726,14 +6787,74 @@ openAdmin = function(){
   });
 };
 // ===== Рынок+ и Мои сделки (часть 9) =====
-let MK_Q = '', MK_SORT = 'asc';
+let MK_Q = '', MK_SORT = 'price_asc', MK_RAR = 'all', MK_NPC = true;
+const MK_RARS = [
+  ['all', 'Все', '#8a93b5'], ['common', 'Обычный', '#9aa3b5'], ['uncommon', 'Зеркало', '#4caf50'],
+  ['rare', 'Редкий', '#3b9eff'], ['epic', 'Именной', '#a855f7'], ['legendary', 'Легенда', '#ffb020'],
+  ['godlike', 'Божеств.', '#ff4d4d'], ['fullblat', 'Фулблат', '#ff7ad9']
+];
+const MK_ORD = {common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, godlike: 6, fullblat: 7};
+const MK_SORTS = {
+  price_asc: ['💰 Дешёвые', (a, b) => a.ask - b.ask],
+  price_desc: ['💎 Дорогие', (a, b) => b.ask - a.ask],
+  rar_desc: ['🔥 Редкие', (a, b) => (MK_ORD[b.rc] || 0) - (MK_ORD[a.rc] || 0) || b.ask - a.ask],
+  rar_asc: ['⚪ Обычные', (a, b) => (MK_ORD[a.rc] || 0) - (MK_ORD[b.rc] || 0) || a.ask - b.ask],
+  new: ['🆕 Новые', (a, b) => b.t - a.t]
+};
 function mkSearch(){
   const v = prompt('Номер или регион (часть):', MK_Q);
   if(v === null) return;
   MK_Q = v.trim().toLowerCase(); openMarketPlus();
 }
-function mkSort(){ MK_SORT = MK_SORT === 'asc' ? 'desc' : 'asc'; openMarketPlus(); }
-function mkReset(){ MK_Q = ''; MK_SORT = 'asc'; openMarketPlus(); }
+function mkSort(){
+  const ks = Object.keys(MK_SORTS);
+  MK_SORT = ks[(ks.indexOf(MK_SORT) + 1) % ks.length]; openMarketPlus();
+}
+function mkRar(r){ MK_RAR = r; openMarketPlus(); }
+function mkNpc(){ MK_NPC = !MK_NPC; openMarketPlus(); }
+function mkReset(){ MK_Q = ''; MK_SORT = 'price_asc'; MK_RAR = 'all'; MK_NPC = true; openMarketPlus(); }
+async function openMarketPlus(){
+  const snap = await db.ref('market').once('value');
+  const all = [];
+  snap.forEach(c => {
+    const m = c.val();
+    if(m && !m.buyer && m.item) all.push({k: c.key, m: m, it: m.item, ask: m.ask || m.item.price || 0, rc: m.item.rarityClass || 'common', t: m.t || 0, npc: false});
+  });
+  if(MK_NPC && typeof window.npcList === 'function'){
+        window.npcList().forEach(n => all.push({k: n._key, m: {seller: n.seller}, it: n.item, ask: n.ask, rc: n.item.rarityClass || 'common', t: n.item.gotAt || 0, npc: true, tag: n.tag || ''}));
+  }
+  const cnt = {};
+  all.forEach(x => { cnt[x.rc] = (cnt[x.rc] || 0) + 1; });
+  const list = all.filter(x => (MK_RAR === 'all' || x.rc === MK_RAR) &&
+    (!MK_Q || (String(x.it.plate) + ' ' + x.it.region).toLowerCase().includes(MK_Q)));
+  list.sort(MK_SORTS[MK_SORT][1]);
+  const avg = all.length ? Math.round(all.reduce((s, x) => s + x.ask, 0) / all.length) : 0;
+  let h = '<h3>🛒 Рынок+</h3>';
+  h += '<p style="font-size:.8rem;color:#8a93b5;margin:2px 0">Лотов: ' + all.length + ' · средняя цена: ' + formatMoney(avg) + ' · комиссия продавца ' + MK_FEE + '%</p>';
+  h += '<div style="display:flex;gap:6px"><button onclick="mkSearch()" style="flex:1">🔎 ' + (MK_Q ? esc(MK_Q) : 'Поиск') + '</button>' +
+    '<button onclick="mkSort()" style="flex:1">' + MK_SORTS[MK_SORT][0] + '</button>' +
+    '<button onclick="mkReset()" style="flex:.4">✖</button></div>';
+  h += '<div style="display:flex;gap:6px;overflow-x:auto;padding:8px 0;white-space:nowrap">';
+  MK_RARS.forEach(r => {
+    if(r[0] !== 'all' && !cnt[r[0]]) return;
+    const on = MK_RAR === r[0];
+    h += '<button onclick="mkRar(\'' + r[0] + '\')" style="width:auto;margin:0;padding:5px 10px;font-size:.78rem;border-radius:14px;border:1px solid ' + r[2] + ';background:' + (on ? r[2] : 'transparent') + ';color:' + (on ? '#000' : r[2]) + '">' + r[1] + (r[0] === 'all' ? ' ' + all.length : ' ' + (cnt[r[0]] || 0)) + '</button>';
+  });
+  h += '<button onclick="mkNpc()" style="width:auto;margin:0;padding:5px 10px;font-size:.78rem;border-radius:14px;border:1px solid #7c8cff;background:' + (MK_NPC ? '#7c8cff' : 'transparent') + ';color:' + (MK_NPC ? '#000' : '#9ab0ff') + '">🤖 NPC</button></div>';
+  h += '<div style="max-height:48vh;overflow-y:auto">';
+  list.slice(0, 60).forEach(x => {
+    const it = x.it, col = (MK_RARS.find(r => r[0] === x.rc) || MK_RARS[1])[2];
+    const mine = !x.npc && ukey(x.m.seller) === ukey(currentUser);
+    h += '<div style="background:#1b1f2e;border-left:4px solid ' + col + ';padding:8px 10px;margin-bottom:6px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+      '<div style="min-width:0;text-align:left"><b>' + esc(it.plate) + ' ' + esc(it.region) + '</b>' + (x.npc ? ' <span style="font-size:.65rem;color:#9ab0ff">NPC</span>' : '') + (x.tag ? ' <span style="font-size:.65rem;font-weight:700;color:#ffb020">' + ({fool: '🤪 Дёшево!', jackpot: '👑 Находка', cool: '🔥 Топ-лот'}[x.tag] || '') + '</span>' : '')
+      '<div style="font-size:.75rem;color:' + col + '">' + esc(it.rarityText || '') + '</div>' +
+      '<div style="font-size:.7rem;color:#8a93b5">' + esc(x.m.seller || '') + '</div></div>' +
+      (mine ? '<span style="font-size:.75rem;color:#8a93b5">ваш лот</span>'
+        : '<button onclick="closeModal(\'mkp-modal\');' + (x.npc ? 'buyNpcLot' : 'buyFromMarket') + '(\'' + x.k + '\')" style="width:auto;padding:6px 10px;margin:0">' + formatMoney(x.ask) + '</button>') + '</div>';
+  });
+  if(!list.length) h += '<p style="text-align:center;color:#aaa">Ничего не найдено</p>';
+  box('mkp-modal', h + '</div>');
+}
 async function openMarketPlus(){
   const snap = await db.ref('market').once('value');
   const all = [];
@@ -8011,7 +8132,11 @@ const trStr = s => { for(const r of TR_S) if(s.includes(r[0])) s = s.split(r[0])
 function trNode(n){
   if(n.nodeType === 3){ const t = trStr(n.nodeValue); if(t !== n.nodeValue) n.nodeValue = t; }
   else if(n.nodeType === 1 && !/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.tagName)){
-    if(n.placeholder){ const p = trStr(n.placeholder); if(p !== n.placeholder) n.placeholder = p; }
+    ['placeholder', 'title', 'aria-label'].forEach(a => {
+      const v = n.getAttribute(a);
+      if(v){ const t = trStr(v); if(t !== v) n.setAttribute(a, t); }
+    });
+    if(n.tagName === 'INPUT' && /^(button|submit)$/.test(n.type) && n.value){ const t = trStr(n.value); if(t !== n.value) n.value = t; }
     n.childNodes.forEach(trNode);
   }
 }
@@ -10021,6 +10146,14 @@ trAdd(`
 Ошибка|Error|Помилка|Қате
 ПЕРЕВОД ДЕНЕГ ДРУГУ|SEND MONEY TO A FRIEND|ПЕРЕКАЗ ГРОШЕЙ ДРУГУ|ДОСҚА АҚША АУДАРУ
 ПРОМОКОД|PROMO CODE|ПРОМОКОД|ПРОМОКОД
+Профиль|Profile|Профіль|Профиль
+Редкие|Rare|Рідкісні|Сирек
+Сейф|Safe|Сейф|Қауіпсіз
+Топ|Top|Топ|Жоғарғы
+Удерживай своё сообщение, чтобы изменить или удалить|Hold your message to edit or delete|Утримуй своє повідомлення, щоб змінити або видалити|Хабарламаны өңдеу немесе жою үшін ұстап тұрыңыз.
+Уведомления|Notifications|Повідомлення|Хабарландырулар
+Чат|Chat|Чат|Чат
+
 `);
 // ===== 🪪 Рамки и текстура номеров: стили (часть 26) =====
 const FX_NOISE = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>\")";
@@ -12588,9 +12721,9 @@ db.ref('market').orderByKey().startAt(db.ref('market').push().key).on('child_add
   }
 
   /* ========== 5. NPC на рынке ========== */
-  const NPC_NAMES = ['АвтоДилер52', 'НомерОК', 'РегионТрейд', 'PlateShop', 'БашкирАвто', 'СтолицаНомеров', 'ГаражМаркет'];
+  const NPC_NAMES = ['АвтоДилер52', 'НомерОК', 'РегионТрейд', 'PlateShop', 'БашкирАвто', 'СтолицаНомеров', 'ГаражМаркет', 'НомерноеДело', 'ЗолотаяСерия', 'ДилерПро', 'Регион02', 'КрутойНомер'];
   const NPC_LETTERS = ['А','В','Е','К','М','Н','О','Р','С','Т','У','Х'];
-  const NPC_REGIONS = ['77','97','99','177','199','777','78','98','178','02','102','702','16','116','05','50','150'];
+  const NPC_REGIONS = ['77','97','99','177','199','777','78','98','178','02','102','702','16','116','05','50','150','750','01','10','13','21','24','52','63','74','86','93','161','163','174','190','196'];
   function npcRandPlate() {
     const L = () => NPC_LETTERS[Math.floor(Math.random() * NPC_LETTERS.length)];
     const D = () => Math.floor(Math.random() * 10);
@@ -12621,35 +12754,68 @@ db.ref('market').orderByKey().startAt(db.ref('market').push().key).on('child_add
   }
   let NPC_CACHE = [];
   let NPC_LAST_REFRESH = 0;
+    const NPC_FOOL_CHANCE = 0.3;      // шанс «дурачка» за каждое обновление (раз в 4 мин)
+  const NPC_JACKPOT_CHANCE = 0.03;  // шанс сверхдорогого номера
+  function npcSave() {
+    try { localStorage.setItem('npc_cache', JSON.stringify({ t: NPC_LAST_REFRESH, c: NPC_CACHE })); } catch (e) {}
+  }
   function npcRefresh(force) {
     const now = Date.now();
     if (!force && now - NPC_LAST_REFRESH < 4 * 60 * 1000 && NPC_CACHE.length) return NPC_CACHE;
     NPC_LAST_REFRESH = now;
-    const n = 4 + Math.floor(Math.random() * 4);
-    const used = new Set();
-    NPC_CACHE = [];
-    for (let i = 0; i < n; i++) {
-      let item, key, guard = 0;
-      do {
-        item = npcRandPlate();
-        key = huntNorm(item.plate, item.region);
-        guard++;
-      } while (used.has(key) && guard < 20);
+    const used = new Set(), out = [];
+    const pick = a => a[Math.floor(Math.random() * a.length)];
+    const add = (item, ask, tag) => {
+      const key = huntNorm(item.plate, item.region);
+      if (used.has(key)) return false;
       used.add(key);
-      const seller = NPC_NAMES[Math.floor(Math.random() * NPC_NAMES.length)];
-      const ask = Math.max(500, Math.floor(item.price * (0.85 + Math.random() * 0.45)));
-      NPC_CACHE.push({
-        _npc: true,
-        _key: 'npc_' + key.replace(/\s/g, '_'),
-        seller: seller + ' [NPC]',
-        item: item,
-        ask: ask
-      });
+      out.push({ _npc: true, _key: 'npc_' + key.replace(/\s/g, '_'), seller: pick(NPC_NAMES) + ' [NPC]', item: item, ask: Math.max(500, Math.floor(ask)), tag: tag || '' });
+      return true;
+    };
+    // 1) обычные лоты: 18–26 штук, без редких и легендарных
+    const n = 18 + Math.floor(Math.random() * 9);
+    for (let i = 0, g = 0; i < n && g < 300; g++) {
+      const it = npcRandPlate();
+      if (it.rarityClass === 'rare' || it.rarityClass === 'legendary') continue;
+      if (add(it, it.price * (1.05 + Math.random() * 0.4), '')) i++;
     }
+    // 2) крутые номера: 1–2 штуки, цена выше обычной
+    const cools = 1 + (Math.random() < 0.4 ? 1 : 0);
+    for (let c = 0; c < cools; c++) {
+      let it, g = 0;
+      do { it = npcRandPlate(); g++; } while (it.rarityClass !== 'rare' && it.rarityClass !== 'legendary' && g < 300);
+      add(it, it.price * (1.1 + Math.random() * 0.5), 'cool');
+    }
+    // 3) редкая находка: очень дорогой крутой номер
+    if (Math.random() < NPC_JACKPOT_CHANCE) {
+      const L = () => pick(NPC_LETTERS), d = Math.floor(Math.random() * 10);
+      const price = 5e6 + Math.floor(Math.random() * 10e6);
+      add({
+        plate: L() + d + d + d + L() + L(), region: pick(['777', '77', '99', '199', '97']),
+        rarityClass: 'legendary', rarityText: '💎 ЛЕГЕНДАРНЫЕ ТРИ ЦИФРЫ', price: price,
+        style: 'standard', frame: 'standard', src: 'npc', gotAt: now
+      }, price * (1.2 + Math.random() * 0.4), 'jackpot');
+    }
+    // 4) «дурачок»: продаёт почти даром (12–37% от цены)
+    if (Math.random() < NPC_FOOL_CHANCE) {
+      const r = Math.random();
+      let it, g = 0;
+      do { it = npcRandPlate(); g++; }
+      while (!(r < 0.6 || (r < 0.9 ? it.rarityClass === 'rare' : it.rarityClass === 'legendary')) && g < 400);
+      add(it, it.price * (0.12 + Math.random() * 0.25), 'fool');
+    }
+    NPC_CACHE = out;
+    npcSave();
     return NPC_CACHE;
   }
+  window.npcList = function () { return npcRefresh(false); };
+  try {
+    const sv = JSON.parse(localStorage.getItem('npc_cache') || 'null');
+    if (sv && Array.isArray(sv.c) && Date.now() - sv.t < 4 * 60 * 1000) { NPC_CACHE = sv.c; NPC_LAST_REFRESH = sv.t; }
+  } catch (e) {}
   // покупка NPC-лота
   window.buyNpcLot = function (key) {
+      npcSave();
     const lot = NPC_CACHE.find(x => x._key === key);
     if (!lot) return alert('Лот уже недоступен');
     if (!currentUser) return alert('Сначала войдите!');
@@ -13216,7 +13382,8 @@ chRefresh = function(k){
   document.querySelectorAll('#chat-log [data-u]').forEach(d=>{
     if(ukey(d.dataset.u) !== k) return;
     const m = CHMSG[d.dataset.u + '|' + d.dataset.t] || {u:d.dataset.u, x:d.dataset.x, e:d.dataset.e, t:Number(d.dataset.t) || 0};
-    d.innerHTML = chRow(m);
+d.innerHTML = chRow(m);
+if(!d.innerHTML.trim()) d.remove();
   });
 };
 function chReact(k, emo){
@@ -13677,6 +13844,591 @@ openAdmin = function(){
     return _tq.apply(this, arguments);
   };
 })();
+trAdd(`
+выбил|pulled|вибив|түсірді
+Пароль...|Password...|Пароль...|Құпия сөз...
+Я принимаю|I accept|Я приймаю|Қабылдаймын
+правила и пользовательское соглашение|the rules and user agreement|правила та угоду користувача|ережелер мен пайдаланушы келісімін
+СМЕНА НИКНЕЙМА|CHANGE NICKNAME|ЗМІНА НІКНЕЙМУ|ЛАҚАП АТТЫ ӨЗГЕРТУ
+Сменить ник|Change nickname|Змінити нік|Лақап атты өзгерту
+Сумма...|Amount...|Сума...|Сома...
+Перевести|Transfer|Переказати|Аудару
+ПРАВИЛА И СОГЛАШЕНИЕ|RULES AND AGREEMENT|ПРАВИЛА ТА УГОДА|ЕРЕЖЕЛЕР МЕН КЕЛІСІМ
+Читать правила|Read the rules|Читати правила|Ережелерді оқу
+Сбросить мой прогресс|Reset my progress|Скинути мій прогрес|Прогресімді қалпына келтіру
+Тюнинг номеров|Plate tuning|Тюнінг номерів|Нөмірлерді тюнингтеу
+Рамка для номера|Plate frame|Рамка для номера|Нөмір рамкасы
+Стиль пластины|Plate style|Стиль пластини|Пластина стилі
+Установить тюнинг|Apply tuning|Встановити тюнінг|Тюнингті орнату
+Шансы выпадения редких комбинаций|Drop chances of rare combinations|Шанси випадіння рідкісних комбінацій|Сирек комбинациялардың түсу мүмкіндігі
+Понятно|Got it|Зрозуміло|Түсінікті
+Финансовая помощь|Financial aid|Фінансова допомога|Қаржылық көмек
+Отлично!|Great!|Чудово!|Тамаша!
+Мы заметили, что тебе не хватает денег для продолжения игры. Держи|We noticed you're running out of money to keep playing. Here's|Ми помітили, що тобі не вистачає грошей для продовження гри. Тримай|Ойынды жалғастыруға ақшаң жетпей жатқанын байқадық. Мә,
+на новые прокрутки! Не сдавайся!|for new spins! Don't give up!|на нові прокрути! Не здавайся!|жаңа айналдыруларға! Берілме!
+Вас пока нет в этом рейтинге|You are not in this ranking yet|Тебе ще немає в цьому рейтингу|Сен әлі бұл рейтингте жоқсың
+Ваш баланс|Your balance|Ваш баланс|Сенің балансың
+Введите корректную сумму рублей!|Enter a valid amount of rubles!|Введіть коректну суму рублів!|Рубльдің дұрыс сомасын енгізіңіз!
+Введите ник игрока!|Enter the player's nickname!|Введіть нік гравця!|Ойыншының лақап атын енгізіңіз!
+Витрина профиля|Profile showcase|Вітрина профілю|Профиль витринасы
+Витрина пуста|Showcase is empty|Вітрина порожня|Витрина бос
+Все номера в избранном|All plates are in favorites|Усі номери в обраному|Барлық нөмірлер таңдаулыда
+Всего денег|Total money|Всього грошей|Барлық ақша
+Всего номеров|Total plates|Всього номерів|Барлық нөмірлер
+Вход выполнен|Logged in|Вхід виконано|Кіру орындалды
+Вы не можете играть, пока бан не снят|You can't play until the ban is lifted|Ти не можеш грати, поки бан не знято|Бан алынбайынша ойнай алмайсың
+Выбери приз|Choose a prize|Обери приз|Жүлдені таңда
+Выйти|Log out|Вийти|Шығу
+Выпадение|Drop|Випадіння|Түсу
+Выставить на аукцион|Put up for auction|Виставити на аукціон|Аукционға шығару
+Выставить лот|List a lot|Виставити лот|Лот шығару
+Выставлено|Listed|Виставлено|Шығарылды
+Выставьте номер на рынок|List a plate on the market|Виставте номер на ринок|Нөмірді базарға шығарыңыз
+Гараж пуст. Купи машину|Garage is empty. Buy a car|Гараж порожній. Купи машину|Гараж бос. Көлік сатып ал
+Гонка начнётся после поворота экрана.|The race will start after you rotate the screen.|Гонка почнеться після повороту екрана.|Жарыс экранды бұрғаннан кейін басталады.
+Гонка начнётся автоматически после поворота экрана.|The race will start automatically after you rotate the screen.|Гонка почнеться автоматично після повороту екрана.|Жарыс экранды бұрғаннан кейін автоматты түрде басталады.
+Гонка с ботом|Race vs bot|Гонка з ботом|Ботпен жарыс
+Госномер|License plate|Держномер|Мемлекеттік нөмір
+Готово|Done|Готово|Дайын
+Деньги|Money|Гроші|Ақша
+Держи телефон горизонтально. Старт, когда оба игрока готовы.|Hold your phone horizontally. Starts when both players are ready.|Тримай телефон горизонтально. Старт, коли обидва гравці готові.|Телефонды көлденең ұста. Екі ойыншы да дайын болғанда басталады.
+ДОСТИЖЕНИЯ|ACHIEVEMENTS|ДОСЯГНЕННЯ|ЖЕТІСТІКТЕР
+Ежедневный бонус: вам начислено|Daily bonus: you received|Щоденний бонус: вам нараховано|Күнделікті бонус: сізге есептелді
+Ещё действия|More actions|Ще дії|Тағы әрекеттер
+Жалобы|Reports|Скарги|Шағымдар
+Забанен|Banned|Забанений|Бұғатталған
+Загружаем игру...|Loading the game...|Завантажуємо гру...|Ойын жүктелуде...
+Загрузить фото|Upload photo|Завантажити фото|Фото жүктеу
+Зажми левую или правую часть экрана, чтобы рулить|Hold the left or right side of the screen to steer|Утримуй ліву або праву частину екрана, щоб рулювати|Рульдеу үшін экранның сол немесе оң жағын басып тұр
+Закреп в чате|Pinned in chat|Закріп у чаті|Чаттағы бекітпе
+Игроков|Players|Гравців|Ойыншылар
+Или выбери эмодзи|Or pick an emoji|Або обери емодзі|Немесе эмодзи таңда
+История круток|Spin history|Історія круток|Айналдыру тарихы
+Итоги мультикрутки|Multi-spin results|Підсумки мультикрутки|Мультиайналдыру қорытындысы
+Купить ещё|Buy more|Купити ще|Тағы сатып алу
+Меню круток|Spin menu|Меню круток|Айналдыру мәзірі
+Мои достижения|My achievements|Мої досягнення|Менің жетістіктерім
+Моя удача|My luck|Моя удача|Менің сәтім
+Мультикрутка|Multi-spin|Мультикрутка|Мультиайналдыру
+Найти номер|Find a plate|Знайти номер|Нөмірді табу
+Настроить витрину|Set up showcase|Налаштувати вітрину|Витринаны баптау
+Не вышло|Failed|Не вийшло|Болмады
+Не найдено|Not found|Не знайдено|Табылмады
+Не удалось загрузить данные|Failed to load data|Не вдалося завантажити дані|Деректерді жүктеу мүмкін болмады
+Не удалось загрузить рейтинг|Failed to load the ranking|Не вдалося завантажити рейтинг|Рейтингті жүктеу мүмкін болмады
+Не удалось загрузить сезон|Failed to load the season|Не вдалося завантажити сезон|Маусымды жүктеу мүмкін болмады
+Кататься|Drive around|Кататися|Жүру
+Крутит подряд, пока хватает денег.|Spins repeatedly while you have enough money.|Крутить поспіль, поки вистачає грошей.|Ақшаң жеткенше қатарынан айналдырады.
+Коллекция номеров|Plate collection|Колекція номерів|Нөмірлер жинағы
+Конец сезона|Season end|Кінець сезону|Маусым соңы
+Король номеров|King of plates|Король номерів|Нөмірлер королі
+Лучший за сегодня|Best today|Найкращий за сьогодні|Бүгінгі үздік
+Лотов на рынке|Lots on the market|Лотів на ринку|Базардағы лоттар
+Мопед|Moped|Мопед|Мопед
+Внедорожник|SUV|Позашляховик|Жол талғамайтын көлік
+Военный|Military|Військовий|Әскери
+Золотой час выключен|Golden hour is off|Золота година вимкнена|Алтын сағат өшірулі
+Виртуальные ценности|Virtual assets|Віртуальні цінності|Виртуалды құндылықтар
+`);
+trAdd(`
+Правила и соглашение|Rules and agreement|Правила та угода|Ережелер мен келісім
+Правила ещё не приняты|Rules not accepted yet|Правила ще не прийняті|Ережелер әлі қабылданбаған
+Вы приняли правила (версия|You accepted the rules (version|Ви прийняли правила (версія|Сіз ережелерді қабылдадыңыз (нұсқа
+Для регистрации примите правила и пользовательское соглашение|To register, accept the rules and user agreement|Для реєстрації прийміть правила та угоду користувача|Тіркелу үшін ережелер мен пайдаланушы келісімін қабылдаңыз
+Правила|Rules|Правила|Ережелер
+1. Общее|1. General|1. Загальне|1. Жалпы ережелер
+Игра создана для развлечения. Играя, вы принимаете эти правила. Администрация может их менять, о новой версии вы узнаете при входе. Если вам меньше 14 лет, играйте с разрешения родителей.|The game is made for entertainment. By playing, you accept these rules. The administration may change them, and you will learn about a new version when you log in. If you are under 14, play with your parents' permission.|Гру створено для розваги. Граючи, ви приймаєте ці правила. Адміністрація може їх змінювати, про нову версію ви дізнаєтесь при вході. Якщо вам менше 14 років, грайте з дозволу батьків.|Ойын көңіл көтеру үшін жасалған. Ойнай отырып, сіз осы ережелерді қабылдайсыз. Әкімшілік оларды өзгерте алады, жаңа нұсқа туралы кіру кезінде білесіз. Егер сіз 14 жасқа толмаған болсаңыз, ата-анаңыздың рұқсатымен ойнаңыз.
+2. Виртуальные ценности|2. Virtual assets|2. Віртуальні цінності|2. Виртуалды құндылықтар
+Деньги, номера, машины и другие предметы внутри игры виртуальные. Они не имеют реальной стоимости, не выводятся и не продаются за реальные деньги. Покупка и продажа аккаунтов или предметов за реальные деньги запрещена.|Money, plates, cars and other in-game items are virtual. They have no real value, cannot be withdrawn and are not sold for real money. Buying and selling accounts or items for real money is prohibited.|Гроші, номери, машини та інші предмети в грі віртуальні. Вони не мають реальної вартості, не виводяться і не продаються за реальні гроші. Купівля та продаж акаунтів або предметів за реальні гроші заборонені.|Ойындағы ақша, нөмірлер, көліктер және басқа заттар виртуалды. Олардың нақты құны жоқ, шығарылмайды және нақты ақшаға сатылмайды. Аккаунттарды немесе заттарды нақты ақшаға сату мен сатып алуға тыйым салынады.
+3. Запрещено|3. Prohibited|3. Заборонено|3. Тыйым салынады
+• читы, баги и эксплойты (о найденных ошибках сообщайте админу);|• cheats, bugs and exploits (report any bugs you find to the admin);|• чити, баги та експлойти (про знайдені помилки повідомляйте адміну);|• читтер, баг және эксплойттар (табылған қателер туралы әкімшіге хабарлаңыз);
+• мультиаккаунты ради бонусов или рейтинга;|• multiple accounts for bonuses or rankings;|• мультиакаунти заради бонусів або рейтингу;|• бонус немесе рейтинг үшін мультиаккаунттар;
+• оскорбления, угрозы, травля, спам и реклама в чатах;|• insults, threats, bullying, spam and ads in chats;|• образи, погрози, цькування, спам і реклама в чатах;|• чаттарда қорлау, қорқыту, қудалау, спам және жарнама;
+• неприличные, 18+ и дискриминационные ники, аватары и сообщения;|• indecent, 18+ and discriminatory nicknames, avatars and messages;|• непристойні, 18+ та дискримінаційні ніки, аватари й повідомлення;|• әдепсіз, 18+ және кемсітетін лақап аттар, аватарлар мен хабарламалар;
+• выдавать себя за администрацию;|• impersonating the administration;|• видавати себе за адміністрацію;|• өзін әкімшілік ретінде көрсету;
+• попытки взлома, перегрузки и обхода защиты игры.|• attempts to hack, overload or bypass the game's protection.|• спроби злому, перевантаження та обходу захисту гри.|• ойынды бұзуға, шамадан тыс жүктеуге және қорғанысты айналып өтуге әрекеттену.
+4. Наказания|4. Penalties|4. Покарання|4. Жазалар
+За нарушения администрация может выдать мут, временный или постоянный бан, отнять незаконно полученное и удалить аккаунт. Причина бана показывается игроку. Если считаете бан ошибочным, напишите администратору.|For violations the administration may issue a mute, a temporary or permanent ban, take away anything obtained illegally and delete the account. The reason for a ban is shown to the player. If you think a ban is a mistake, write to the administrator.|За порушення адміністрація може видати мут, тимчасовий або постійний бан, забрати незаконно отримане та видалити акаунт. Причина бану показується гравцю. Якщо вважаєте бан помилковим, напишіть адміністратору.|Бұзушылық үшін әкімшілік мут, уақытша немесе тұрақты бан бере алады, заңсыз алынғанды алып қояды және аккаунтты жояды. Бан себебі ойыншыға көрсетіледі. Баны қате деп санасаңыз, әкімшіге жазыңыз.
+5. Аккаунт|5. Account|5. Акаунт|5. Аккаунт
+Вы отвечаете за свой пароль и не передаёте его другим. Администрация никогда не просит пароль. Потерянное по вашей вине не восстанавливается.|You are responsible for your password and do not share it with others. The administration never asks for your password. Anything lost through your fault is not restored.|Ви відповідаєте за свій пароль і не передаєте його іншим. Адміністрація ніколи не просить пароль. Втрачене з вашої вини не відновлюється.|Сіз өз құпия сөзіңіз үшін жауап бересіз және оны басқаларға бермейсіз. Әкімшілік ешқашан құпия сөзді сұрамайды. Сіздің кінәңізден жоғалғаны қалпына келтірілмейді.
+6. Персональные данные|6. Personal data|6. Персональні дані|6. Жеке деректер
+Регистрируясь, вы соглашаетесь, чтобы администратор игры (deadk1ra) обрабатывал ваш ник, данные для входа, игровой прогресс, статистику, сообщения в чатах и загруженный аватар. Цели: вход в аккаунт, сохранение прогресса, рейтинги, модерация. Данные хранятся, пока существует аккаунт. Для работы игры используются сторонние сервисы хостинга и базы данных, в том числе за пределами России. Не указывайте в нике, чатах и на аватаре настоящие имя, телефон, адрес и другие личные данные, не загружайте чужие фото. Данные не продаются. Вы можете отозвать согласие и потребовать удалить аккаунт и данные, написав администратору.|By registering, you agree that the game administrator (deadk1ra) may process your nickname, login data, game progress, statistics, chat messages and uploaded avatar. Purposes: account login, saving progress, rankings, moderation. Data is kept while the account exists. The game uses third-party hosting and database services, including outside Russia. Do not put your real name, phone, address or other personal data in your nickname, chats or avatar, and do not upload other people's photos. Data is not sold. You may withdraw your consent and request deletion of your account and data by writing to the administrator.|Реєструючись, ви погоджуєтесь, щоб адміністратор гри (deadk1ra) обробляв ваш нік, дані для входу, ігровий прогрес, статистику, повідомлення в чатах і завантажений аватар. Цілі: вхід в акаунт, збереження прогресу, рейтинги, модерація. Дані зберігаються, поки існує акаунт. Для роботи гри використовуються сторонні сервіси хостингу та бази даних, зокрема за межами Росії. Не вказуйте в ніку, чатах і на аватарі справжнє ім'я, телефон, адресу та інші особисті дані, не завантажуйте чужі фото. Дані не продаються. Ви можете відкликати згоду та вимагати видалити акаунт і дані, написавши адміністратору.|Тіркелу арқылы сіз ойын әкімшісінің (deadk1ra) лақап атыңызды, кіру деректерін, ойын прогресін, статистиканы, чаттардағы хабарламаларды және жүктелген аватарды өңдеуіне келісесіз. Мақсаттар: аккаунтқа кіру, прогресті сақтау, рейтингтер, модерация. Деректер аккаунт бар кезде сақталады. Ойынның жұмысы үшін үшінші тарап хостинг және деректер қоры сервистері қолданылады, оның ішінде Ресейден тыс жерде де. Лақап атта, чаттарда және аватарда нақты атыңызды, телефоныңызды, мекенжайыңызды және басқа жеке деректерді көрсетпеңіз, бөтеннің фотосын жүктемеңіз. Деректер сатылмайды. Сіз келісімді қайтарып алып, әкімшіге жазу арқылы аккаунт пен деректерді жоюды талап ете аласыз.
+7. Ответственность|7. Liability|7. Відповідальність|7. Жауапкершілік
+Игра предоставляется «как есть». Возможны сбои, технические работы и сброс данных. Мы стараемся этого избегать, но не гарантируем сохранность прогресса.|The game is provided "as is". Failures, maintenance and data resets are possible. We try to avoid them but do not guarantee that progress will be preserved.|Гра надається «як є». Можливі збої, технічні роботи та скидання даних. Ми намагаємося цього уникати, але не гарантуємо збереження прогресу.|Ойын «қалай бар солай» ұсынылады. Іркілістер, техникалық жұмыстар және деректерді тазалау болуы мүмкін. Біз мұны болдырмауға тырысамыз, бірақ прогресстің сақталуына кепілдік бермейміз.
+8. Связь|8. Contact|8. Зв'язок|8. Байланыс
+Вопросы и жалобы пишите администратору на почту|Send questions and complaints to the administrator by email|Питання та скарги пишіть адміністратору на пошту|Сұрақтар мен шағымдарды әкімшіге поштаға жазыңыз
+`);
+// ===== 🧩 Коллекционные сеты (1.5) =====
+const SET_RAR = ['common','uncommon','rare','epic','legendary','godlike','fullblat'];
+const setsCnt = from => playerCollection.filter(x => SET_RAR.indexOf(x.rarityClass) >= from).length;
+const SETS = [
+  {id:'s_all5', t:'🎨 Пять редкостей', d:'По номеру каждой редкости: обычный, необычный, редкий, эпический, легендарный', r:25000, n:5,
+   p:()=>SET_RAR.slice(0,5).filter(k=>playerCollection.some(x=>x.rarityClass===k)).length},
+  {id:'s_rare3', t:'💠 Редкая тройка', d:'3 номера редкого класса или выше', r:15000, n:3, p:()=>setsCnt(2)},
+  {id:'s_epic10', t:'🔮 Десяток эпиков', d:'10 номеров эпического класса или выше', r:50000, n:10, p:()=>setsCnt(3)},
+  {id:'s_reg5', t:'🗺 Путешественник', d:'Номера из 5 разных регионов', r:10000, n:5,
+   p:()=>new Set(playerCollection.map(x=>x.region)).size},
+  {id:'s_full', t:'🌈 Весь спектр', d:'Все 7 редкостей', r:200000, n:7,
+   p:()=>SET_RAR.filter(k=>playerCollection.some(x=>x.rarityClass===k)).length}
+];
+async function openSets(){
+  if(!currentUser) return alert('Сначала войдите!');
+  let done = {};
+  try{ done = (await db.ref('users/'+ukey(currentUser)+'/sets').once('value')).val() || {}; }catch(e){}
+  let h = '<h3>🧩 Коллекционные сеты</h3>';
+  SETS.forEach(s=>{
+    const v = Math.min(s.n, s.p()), ok = v >= s.n;
+    h += '<div style="background:#1b1f2e;border-radius:10px;padding:8px 10px;margin:6px 0;text-align:left">' +
+      '<b>' + s.t + '</b><span style="float:right;color:#f1c40f">' + formatMoney(s.r) + '</span>' +
+      '<div style="font-size:.75rem;color:#8a93b5">' + s.d + '</div>' +
+      '<div style="background:#0d1018;border-radius:6px;height:8px;margin:6px 0"><div style="width:' + Math.round(v / s.n * 100) + '%;height:8px;border-radius:6px;background:' + (ok ? '#2ecc71' : '#7c5cff') + '"></div></div>' +
+      '<div style="font-size:.75rem">' + v + ' / ' + s.n + '</div>' +
+      (done[s.id] ? '<div style="color:#2ecc71;font-size:.8rem">✅ Получено</div>'
+        : ok ? '<button class="btn-action" onclick="claimSet(\'' + s.id + '\')">Забрать награду</button>' : '') +
+      '</div>';
+  });
+  box('sets-modal', h);
+}
+async function claimSet(id){
+  const s = SETS.find(x => x.id === id);
+  if(!s || !currentUser || s.p() < s.n) return;
+  const ref = db.ref('users/'+ukey(currentUser)+'/sets/'+id);
+  const r = await ref.transaction(c => c ? undefined : true);
+  if(!r.committed) return toast('Уже получено');
+  updateBalance(s.r);
+  toast('🧩 Сет «' + s.t + '»: +' + formatMoney(s.r));
+  openSets();
+}
+MORE_BTNS.push(['🧩', 'Сеты', openSets]);
+trAdd(`
+Коллекционные сеты|Collection sets|Колекційні сети|Жинақ жиынтықтары
+Пять редкостей|Five rarities|П'ять рідкостей|Бес сирек дәреже
+По номеру каждой редкости: обычный, необычный, редкий, эпический, легендарный|One plate of each rarity: common, uncommon, rare, epic, legendary|По номеру кожної рідкості: звичайний, незвичайний, рідкісний, епічний, легендарний|Әр сирек дәрежеден бір нөмір: қарапайым, әдеттен тыс, сирек, эпикалық, аңызға айналған
+Редкая тройка|Rare trio|Рідкісна трійка|Сирек үштік
+3 номера редкого класса или выше|3 plates of rare class or higher|3 номери рідкісного класу або вище|Сирек немесе одан жоғары 3 нөмір
+Десяток эпиков|Ten epics|Десяток епіків|Он эпик
+10 номеров эпического класса или выше|10 plates of epic class or higher|10 номерів епічного класу або вище|Эпикалық немесе одан жоғары 10 нөмір
+Путешественник|Traveler|Мандрівник|Саяхатшы
+Номера из 5 разных регионов|Plates from 5 different regions|Номери з 5 різних регіонів|5 түрлі аймақтан нөмірлер
+Весь спектр|Full spectrum|Увесь спектр|Толық спектр
+Все 7 редкостей|All 7 rarities|Усі 7 рідкостей|Барлық 7 сирек дәреже
+Забрать награду|Claim reward|Забрати нагороду|Сыйлықты алу
+Уже получено|Already claimed|Вже отримано|Бұрын алынған
+Получено|Received|Отримано|Алынды
+Сеты|Sets|Сети|Жиынтықтар
+Сет «|Set «|Сет «|Жиынтық «
+`);
+// ===== 🗓 Недельные задания (1.5) =====
+const WQ = [
+  {id:'spin', n:100, t:'🎰 Крутить 100 раз', r:30000},
+  {id:'sell', n:15, t:'💵 Продать 15 номеров', r:20000},
+  {id:'good', n:10, t:'🪞 10 номеров зеркальных и лучше', r:25000},
+  {id:'great', n:3, t:'🔥 Выбить 3 редких номера', r:30000},
+  {id:'chat', n:20, t:'💬 Написать в чат 20 раз', r:10000},
+  {id:'clan', n:10, t:'🏰 Написать в чат клана 10 раз', r:10000}
+];
+const WQ_BONUS = 50000;
+let WQD = {}, wqLoaded = false;
+const wqWeek = () => {
+  const d = new Date(today() + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  return d.toISOString().slice(0, 10);
+};
+const _luW = loginUser;
+loginUser = function(u){
+  _luW.apply(this, arguments);
+  wqLoaded = false;
+  db.ref('users/' + ukey(u) + '/wq').on('value', s => { WQD = s.val() || {}; wqLoaded = true; });
+};
+function wqAdd(k){
+  if(!currentUser || !wqLoaded) return;
+  if(WQD.w !== wqWeek()) WQD = {w: wqWeek(), c: {}, d: {}};
+  WQD.c = WQD.c || {}; WQD.d = WQD.d || {};
+  WQD.c[k] = (WQD.c[k] || 0) + 1;
+  WQ.forEach(q => {
+    if(q.id === k && !WQD.d[q.id] && WQD.c[k] >= q.n){
+      WQD.d[q.id] = true; updateBalance(q.r);
+      toast('🗓 Недельное задание: ' + q.t + ' +' + formatMoney(q.r));
+    }
+  });
+  if(!WQD.d.all && WQ.every(q => WQD.d[q.id])){
+    WQD.d.all = true; updateBalance(WQ_BONUS);
+    toast('🏆 Все недельные задания! +' + formatMoney(WQ_BONUS));
+  }
+  db.ref('users/' + ukey(currentUser) + '/wq').set(WQD);
+}
+function openWeekly(){
+  if(!currentUser) return alert('Сначала войдите!');
+  const cur = WQD.w === wqWeek() ? WQD : {c: {}, d: {}};
+  const nxt = new Date(wqWeek() + 'T00:00:00Z'); nxt.setUTCDate(nxt.getUTCDate() + 7);
+  const left = Math.max(0, nxt - Date.now());
+  let h = '<h3>🗓 Задания недели</h3><p style="font-size:.8rem;color:#8a93b5;margin:4px 0">Сброс через ' + Math.floor(left / 864e5) + ' д ' + Math.floor(left % 864e5 / 36e5) + ' ч. За все задания бонус ' + formatMoney(WQ_BONUS) + '</p>';
+  WQ.forEach(q => {
+    const c = Math.min((cur.c || {})[q.id] || 0, q.n);
+    h += '<div class="list-item"><span>' + ((cur.d || {})[q.id] ? '✅' : '⬜') + ' ' + q.t + '</span><b>' + c + '/' + q.n + '</b></div>';
+  });
+  box('wq-modal', h);
+}
+// ===== ⚔️ Война кланов (1.5) =====
+const CW_PRIZE = 30000000;
+let MYCLAN = null;
+const _luC = loginUser;
+loginUser = function(u){
+  _luC.apply(this, arguments);
+  MYCLAN = null;
+  db.ref('uclan/' + ukey(u)).on('value', s => { MYCLAN = s.val() || null; });
+};
+function cwAdd(k){
+  if(k !== 'spin' || !MYCLAN || !currentUser) return;
+  const b = 'clans/' + MYCLAN + '/war/' + wqWeek();
+  db.ref(b + '/s').transaction(v => (v || 0) + 1);
+  db.ref(b + '/m/' + ukey(currentUser)).transaction(v => (v || 0) + 1);
+}
+const _qAddWk = qAdd;
+qAdd = function(k){ _qAddWk.apply(this, arguments); try{ wqAdd(k); cwAdd(k); }catch(e){} };
+async function openClanWar(){
+  if(!currentUser) return alert('Сначала войдите!');
+  const all = (await db.ref('clans').once('value')).val() || {};
+  const w = wqWeek(), pd = new Date(w + 'T00:00:00Z'); pd.setUTCDate(pd.getUTCDate() - 7);
+  const pw = pd.toISOString().slice(0, 10);
+  const rank = wk => Object.keys(all).map(k => ({k, n: all[k].name, s: ((all[k].war || {})[wk] || {}).s || 0}))
+    .filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+  const cur = rank(w), prev = rank(pw);
+  const nxt = new Date(w + 'T00:00:00Z'); nxt.setUTCDate(nxt.getUTCDate() + 7);
+  const left = Math.max(0, nxt - Date.now());
+  let h = '<h3>⚔️ Война кланов</h3><p style="font-size:.8rem;color:#8a93b5;margin:4px 0">Считаются крутки участников. Итоги через ' + Math.floor(left / 864e5) + ' д ' + Math.floor(left % 864e5 / 36e5) + ' ч. Победивший клан: ' + formatMoney(CW_PRIZE) + ' каждому, кто крутил.</p>';
+  if(!cur.length) h += '<p style="text-align:center;color:#8a93b5">Пока никто не крутил</p>';
+  cur.slice(0, 10).forEach((x, i) => {
+    h += '<div class="list-item"' + (x.k === MYCLAN ? ' style="outline:2px solid #ffd34e"' : '') + '><span>' + (i + 1) + '. ' + esc(x.n) + '</span><b>' + x.s + '</b></div>';
+  });
+  if(prev.length){
+    const mine = MYCLAN && prev[0].k === MYCLAN && (((all[MYCLAN].war || {})[pw] || {}).m || {})[ukey(currentUser)];
+    if(mine){
+      const got = (await db.ref('users/' + ukey(currentUser) + '/cw/' + pw).once('value')).val();
+      h += got ? '<p style="color:#2ecc71">✅ Приз за прошлую неделю получен</p>'
+        : '<button class="btn-action" onclick="cwClaim(\'' + pw + '\')">🏆 Забрать приз: твой клан победил</button>';
+    }else h += '<p style="font-size:.8rem;color:#8a93b5">Прошлая неделя: победил ' + esc(prev[0].n) + '</p>';
+  }
+  box('cw-modal', h);
+}
+async function cwClaim(pw){
+  const r = await db.ref('users/' + ukey(currentUser) + '/cw/' + pw).transaction(c => c ? undefined : true);
+  if(!r.committed) return;
+  updateBalance(CW_PRIZE);
+  toast('🏆 Приз клана: +' + formatMoney(CW_PRIZE));
+  openClanWar();
+}
+// ===== 🐞 Сообщить об ошибке (1.5) =====
+function openBug(){
+  if(!currentUser) return alert('Сначала войдите!');
+  box('bug-modal', '<h3>🐞 Сообщить об ошибке</h3><input id="bug-t" placeholder="Что случилось и где?" maxlength="160"><button class="btn-action" onclick="bugSend()">Отправить</button>');
+}
+function bugSend(){
+  const t = (document.getElementById('bug-t').value || '').trim();
+  if(t.length < 5) return alert('Опиши ошибку подробнее');
+  if(Date.now() - (window.__bugT || 0) < 30000) return alert('Подожди немного');
+  window.__bugT = Date.now();
+  db.ref('casino/reports').push({k:'bug', on:'deadk1ra', by:currentUser, x:t.slice(0, 160) + ' [' + navigator.userAgent.slice(0, 40) + ']', why:'🐞 Ошибка', t:Date.now()})
+    .then(() => { closeModal('bug-modal'); toast('🐞 Спасибо, отправлено'); })
+    .catch(e => alert('Не удалось отправить: ' + (e && e.message || '')));
+}
+MORE_BTNS.push(['🗓', 'Неделя', openWeekly], ['⚔️', 'Война кланов', openClanWar], ['🐞', 'Ошибка', openBug]);
+// ===== 🔁 Обмен номерами (1.5) =====
+const tcl = x => JSON.parse(JSON.stringify(x));
+const tpick = c => c ? (Array.isArray(c) ? c.filter(Boolean) : Object.values(c)) : [];
+const tgive = (who, item) => db.ref('collections/' + ukey(who)).transaction(c => { const a = tpick(c); a.push(item); return a; });
+const tname = p => (p.plate || '?') + ' ' + (p.region || '') + ' · ' + (p.rarityText || '');
+async function openTrade(){
+  if(!currentUser) return alert('Сначала войдите!');
+  const me = ukey(currentUser);
+  let inc = {}, out = {};
+  try{
+    const r = await Promise.all([db.ref('users/' + me + '/tin').once('value'), db.ref('users/' + me + '/tout').once('value')]);
+    inc = r[0].val() || {}; out = r[1].val() || {};
+  }catch(e){}
+  let h = '<h3>🔁 Обмен номерами</h3><button class="btn-action" onclick="tNew()">➕ Предложить обмен</button>';
+  h += '<p style="margin:10px 0 4px;font-size:.8rem;color:#8a93b5">Входящие</p>';
+  const ik = Object.keys(inc).filter(k => inc[k] && inc[k].item && !inc[k].res);
+  if(!ik.length) h += '<p style="color:#8a93b5;font-size:.85rem;margin:2px 0">Пока пусто</p>';
+  ik.forEach(k => {
+    const v = inc[k];
+    h += '<div class="list-item" style="display:block;text-align:left"><b>' + esc(v.fn) + '</b> предлагает: ' + esc(tname(v.item)) +
+      '<div style="display:flex;gap:6px;margin-top:6px"><button style="margin:0" onclick="tAccept(\'' + k + '\')">✅ Выбрать номер взамен</button>' +
+      '<button style="margin:0;background:#c0392b;width:auto" onclick="tDecline(\'' + k + '\')">✕</button></div></div>';
+  });
+  h += '<p style="margin:10px 0 4px;font-size:.8rem;color:#8a93b5">Мои предложения</p>';
+  const ok = Object.keys(out).filter(k => out[k]);
+  if(!ok.length) h += '<p style="color:#8a93b5;font-size:.85rem;margin:2px 0">Пока пусто</p>';
+  ok.forEach(k => {
+    const v = out[k];
+    h += '<div class="list-item" style="display:block;text-align:left">Игроку <b>' + esc(v.tn) + '</b>: ' + esc(v.p) +
+      '<button style="margin:6px 0 0;background:#c0392b" onclick="tCancel(\'' + k + '\',\'' + v.to + '\')">Отозвать</button></div>';
+  });
+  box('trade-modal', h);
+}
+function tNew(){
+  if(!playerCollection.length) return alert('В коллекции нет номеров');
+  let h = '<h3>➕ Предложить обмен</h3><input id="tr-to" placeholder="Ник игрока" maxlength="24"><p style="margin:8px 0 4px;font-size:.8rem;color:#8a93b5">Какой номер отдаёшь:</p><div style="max-height:45vh;overflow-y:auto">';
+  playerCollection.forEach((p, i) => { h += '<button style="margin:3px 0;text-align:left" onclick="tSend(' + i + ')">' + esc(tname(p)) + '</button>'; });
+  box('trade-new', h + '</div>');
+}
+async function tSend(i){
+  const to = (document.getElementById('tr-to').value || '').trim(), p = playerCollection[i];
+  if(!to || !p) return alert('Введи ник игрока');
+  const tk = ukey(to), me = ukey(currentUser);
+  if(tk === me) return alert('Нельзя обменяться с самим собой');
+  let name;
+  try{ const s = await db.ref('all_players/' + to.toLowerCase()).once('value'); name = s.val(); }catch(e){}
+  if(!name) return alert('Игрок не найден');
+  const item = tcl(p);
+  playerCollection.splice(i, 1); saveCollection();
+  const ref = db.ref('users/' + tk + '/tin').push();
+  try{
+    await ref.set({from: me, fn: currentUser, item: item, t: Date.now()});
+    await db.ref('users/' + me + '/tout/' + ref.key).set({to: tk, tn: String(name), p: tname(item), t: Date.now()});
+  }catch(e){
+    playerCollection.push(item); saveCollection();
+    return alert('Не удалось отправить: ' + (e && e.message || ''));
+  }
+  closeModal('trade-new'); toast('🔁 Предложение отправлено: ' + name); openTrade();
+}
+async function tAccept(k){
+  if(!playerCollection.length) return alert('У тебя нет номеров для обмена');
+  const v = (await db.ref('users/' + ukey(currentUser) + '/tin/' + k).once('value')).val();
+  if(!v || v.res){ toast('Предложение уже недоступно'); return openTrade(); }
+  let h = '<h3>Что отдашь за ' + esc(tname(v.item)) + '?</h3><div style="max-height:50vh;overflow-y:auto">';
+  playerCollection.forEach((p, i) => { h += '<button style="margin:3px 0;text-align:left" onclick="tDone(\'' + k + '\',' + i + ')">' + esc(tname(p)) + '</button>'; });
+  box('trade-pick', h + '</div>');
+}
+async function tDone(k, i){
+  const p = playerCollection[i];
+  if(!p) return;
+  const base = db.ref('users/' + ukey(currentUser) + '/tin/' + k);
+  const r = await base.child('res').transaction(c => c ? undefined : 'done');
+  closeModal('trade-pick');
+  if(!r.committed){ toast('Предложение уже недоступно'); return openTrade(); }
+  const v = (await base.once('value')).val();
+  let j = playerCollection.indexOf(p);
+  if(j < 0) j = playerCollection.findIndex(x => x.plate === p.plate && x.region === p.region);
+  if(!v || !v.item || j < 0){ await base.child('res').remove(); return alert('Не вышло, попробуй ещё раз'); }
+  const mine = tcl(playerCollection[j]);
+  playerCollection.splice(j, 1);
+  playerCollection.push(tcl(v.item));
+  saveCollection();
+  await tgive(v.from, mine);
+  base.remove(); db.ref('users/' + v.from + '/tout/' + k).remove();
+  toast('🔁 Обмен завершён: ' + tname(v.item)); openTrade();
+}
+async function tDecline(k){
+  const base = db.ref('users/' + ukey(currentUser) + '/tin/' + k);
+  const r = await base.child('res').transaction(c => c ? undefined : 'no');
+  if(!r.committed){ toast('Предложение уже недоступно'); return openTrade(); }
+  const v = (await base.once('value')).val();
+  if(v && v.item) await tgive(v.from, v.item);
+  base.remove(); if(v) db.ref('users/' + v.from + '/tout/' + k).remove();
+  toast('Предложение отклонено'); openTrade();
+}
+async function tCancel(k, tk){
+  const base = db.ref('users/' + tk + '/tin/' + k);
+  const r = await base.child('res').transaction(c => c ? undefined : 'cancel');
+  if(!r.committed){ toast('Уже принято или отклонено'); db.ref('users/' + ukey(currentUser) + '/tout/' + k).remove(); return openTrade(); }
+  const v = (await base.once('value')).val();
+  if(v && v.item){ playerCollection.push(tcl(v.item)); saveCollection(); }
+  base.remove(); db.ref('users/' + ukey(currentUser) + '/tout/' + k).remove();
+  toast('Предложение отозвано'); openTrade();
+}
+MORE_BTNS.push(['🔁', 'Обмен', openTrade]);
+trAdd(`
+Задания недели|Weekly tasks|Завдання тижня|Апта тапсырмалары
+Сброс через|Resets in|Скидання через|Қалпына келуіне
+За все задания бонус|Bonus for all tasks|За всі завдання бонус|Барлық тапсырма үшін бонус
+Крутить 100 раз|Spin 100 times|Крутити 100 разів|100 рет айналдыру
+Продать 15 номеров|Sell 15 plates|Продати 15 номерів|15 нөмір сату
+10 номеров зеркальных и лучше|10 mirror plates or better|10 номерів дзеркальних і краще|10 айналы немесе одан жақсы нөмір
+Выбить 3 редких номера|Pull 3 rare plates|Вибити 3 рідкісні номери|3 сирек нөмір түсіру
+Написать в чат 20 раз|Write in chat 20 times|Написати в чат 20 разів|Чатқа 20 рет жазу
+Написать в чат клана 10 раз|Write in clan chat 10 times|Написати в чат клану 10 разів|Клан чатына 10 рет жазу
+Недельное задание|Weekly task|Тижневе завдання|Апталық тапсырма
+Все недельные задания|All weekly tasks|Усі тижневі завдання|Барлық апталық тапсырмалар
+Неделя|Week|Тиждень|Апта
+Война кланов|Clan war|Війна кланів|Клан соғысы
+Считаются крутки участников. Итоги через|Members' spins count. Results in|Враховуються крутки учасників. Підсумки через|Қатысушылардың айналдырулары есептеледі. Қорытынды
+Победивший клан:|Winning clan:|Клан-переможець:|Жеңімпаз клан:
+каждому, кто крутил|to everyone who spun|кожному, хто крутив|айналдырған әрқайсысына
+Пока никто не крутил|Nobody has spun yet|Поки ніхто не крутив|Әзірге ешкім айналдырған жоқ
+Приз за прошлую неделю получен|Last week's prize received|Приз за минулий тиждень отримано|Өткен аптаның жүлдесі алынды
+Забрать приз: твой клан победил|Claim prize: your clan won|Забрати приз: твій клан переміг|Жүлдені алу: сенің кланың жеңді
+Прошлая неделя: победил|Last week's winner:|Минулий тиждень: переміг|Өткен апта: жеңді
+Приз клана|Clan prize|Приз клану|Клан жүлдесі
+Сообщить об ошибке|Report a bug|Повідомити про помилку|Қате туралы хабарлау
+Что случилось и где?|What happened and where?|Що трапилося і де?|Не болды және қайда?
+Опиши ошибку подробнее|Describe the bug in more detail|Опиши помилку детальніше|Қатені толығырақ сипатта
+Подожди немного|Wait a moment|Зачекай трохи|Біраз күт
+Спасибо, отправлено|Thanks, sent|Дякуємо, надіслано|Рақмет, жіберілді
+Ошибка|Bug|Помилка|Қате
+Обмен номерами|Plate trading|Обмін номерами|Нөмірлер алмасу
+Предложить обмен|Offer a trade|Запропонувати обмін|Алмасуды ұсыну
+Входящие|Incoming|Вхідні|Кіріс
+Мои предложения|My offers|Мої пропозиції|Менің ұсыныстарым
+Пока пусто|Nothing yet|Поки порожньо|Әзірге бос
+предлагает:|offers:|пропонує:|ұсынады:
+Выбрать номер взамен|Pick a plate in return|Обрати номер натомість|Орнына нөмір таңдау
+Игроку|To player|Гравцю|Ойыншыға
+Отозвать|Withdraw|Відкликати|Қайтарып алу
+В коллекции нет номеров|No plates in your collection|У колекції немає номерів|Жинақта нөмір жоқ
+Ник игрока|Player nickname|Нік гравця|Ойыншы лақап аты
+Какой номер отдаёшь|Which plate are you giving|Який номер віддаєш|Қай нөмірді бересің
+Введи ник игрока|Enter the player's nickname|Введи нік гравця|Ойыншының лақап атын енгіз
+Нельзя обменяться с самим собой|You can't trade with yourself|Не можна обмінятися із самим собою|Өзіңмен алмаса алмайсың
+Игрок не найден|Player not found|Гравця не знайдено|Ойыншы табылмады
+Не удалось отправить|Failed to send|Не вдалося надіслати|Жіберу мүмкін болмады
+Предложение отправлено|Offer sent|Пропозицію надіслано|Ұсыныс жіберілді
+У тебя нет номеров для обмена|You have no plates to trade|У тебе немає номерів для обміну|Алмасатын нөмірің жоқ
+Что отдашь за|What will you give for|Що віддаси за|Мынаның орнына не бересің:
+Предложение уже недоступно|The offer is no longer available|Пропозиція вже недоступна|Ұсыныс енді қолжетімсіз
+Обмен завершён|Trade completed|Обмін завершено|Алмасу аяқталды
+Предложение отклонено|Offer declined|Пропозицію відхилено|Ұсыныс қабылданбады
+Предложение отозвано|Offer withdrawn|Пропозицію відкликано|Ұсыныс қайтарып алынды
+Уже принято или отклонено|Already accepted or declined|Вже прийнято або відхилено|Қабылданған немесе қабылданбаған
+Не вышло, попробуй ещё раз|Failed, please try again|Не вийшло, спробуй ще раз|Болмады, қайтадан көр
+Обмен|Trade|Обмін|Алмасу
+`);
+const logEl = document.getElementById('chat-log');
+if(logEl && !document.getElementById('chat-more')){
+  const more = document.createElement('button');
+  more.id = 'chat-more';
+  more.textContent = '⬆️ Загрузить ещё';
+  more.style.cssText = 'margin:0 0 6px;padding:6px';
+  more.onclick = () => { window.CHAT_N = (window.CHAT_N || 100) + 100; openChat(); };
+  logEl.parentNode.insertBefore(more, logEl);
+}
+trAdd(`
+Загрузить ещё|Load more|Завантажити ще|Тағы жүктеу
+`);
+// ===== 🏰 Заявки, исключение, аватарка клана (1.5) =====
+const CLAN_MAX = 30;
+async function clanCancelReq(k){ await db.ref('clans/' + k + '/req/' + ukey(currentUser)).remove(); openClans(); }
+async function clGet(c){
+  const cl = (await db.ref('clans/' + c).once('value')).val(), me = ukey(currentUser);
+  return {cl: cl, me: me, r: cl ? (cl.owner === me ? 'o' : (cl.co === me ? 'c' : '')) : ''};
+}
+async function clanReject(c, k){
+  const g = await clGet(c);
+  if(!g.r) return;
+  await db.ref('clans/' + c + '/req/' + k).remove(); openClans();
+}
+async function clanAccept(c, k){
+  const g = await clGet(c), cl = g.cl;
+  if(!g.r) return;
+  const nm = (cl.req || {})[k];
+  if(!nm) return openClans();
+  if((await db.ref('uclan/' + k).once('value')).val()){
+    await db.ref('clans/' + c + '/req/' + k).remove();
+    alert('Игрок уже вступил в другой клан'); return openClans();
+  }
+  if(Object.keys(cl.members || {}).length >= CLAN_MAX) return alert('Клан полон');
+  await db.ref('clans/' + c + '/members/' + k).set(nm);
+  await db.ref('uclan/' + k).set(c);
+  await db.ref('clans/' + c + '/req/' + k).remove();
+  toast('✅ ' + nm + ' принят в клан'); openClans();
+}
+async function clanKick(c, k){
+  const g = await clGet(c), cl = g.cl;
+  if(!g.r || k === g.me || k === cl.owner) return;
+  if(g.r === 'c' && k === cl.co) return;
+  const nm = (cl.members || {})[k] || k;
+  if(!confirm('Выгнать ' + nm + ' из клана?')) return;
+  await db.ref('clans/' + c + '/members/' + k).remove();
+  await db.ref('uclan/' + k).remove();
+  if(cl.co === k) await db.ref('clans/' + c + '/co').remove();
+  toast('Игрок ' + nm + ' исключён'); openClans();
+}
+async function clanCo(c, k){
+  const g = await clGet(c), cl = g.cl;
+  if(!cl || g.r !== 'o' || k === cl.owner || !(cl.members || {})[k]) return;
+  if(cl.co === k){ await db.ref('clans/' + c + '/co').remove(); toast('Совладелец снят'); }
+  else{ await db.ref('clans/' + c + '/co').set(k); toast('⭐ ' + cl.members[k] + ' назначен совладельцем'); }
+  openClans();
+}
+async function clanAvUpload(inp, k){
+  const f = inp.files && inp.files[0];
+  if(!f) return;
+  if(!f.type.startsWith('image/')) return alert('Выбери картинку!');
+  const o = (await db.ref('clans/' + k + '/owner').once('value')).val();
+  if(o !== ukey(currentUser)) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 80;
+      const m = Math.min(im.width, im.height);
+      cv.getContext('2d').drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, 80, 80);
+      db.ref('clans/' + k + '/av').set(cv.toDataURL('image/jpeg', 0.7))
+        .then(() => { toast('🖼 Аватарка клана обновлена'); openClans(); })
+        .catch(e => alert('Ошибка: ' + e.message));
+    };
+    im.onerror = () => alert('Не удалось открыть картинку');
+    im.src = r.result;
+  };
+  r.readAsDataURL(f);
+}
+// уведомление главе о новой заявке
+let CLR_REF = null;
+const _luR = loginUser;
+loginUser = function(u){
+  _luR.apply(this, arguments);
+  db.ref('uclan/' + ukey(u)).on('value', async s => {
+    if(CLR_REF){ CLR_REF.off(); CLR_REF = null; }
+    const k = s.val();
+    if(!k) return;
+    const o = (await db.ref('clans/' + k + '/owner').once('value')).val();
+    if(o !== ukey(u)) return;
+    let first = true;
+    CLR_REF = db.ref('clans/' + k + '/req');
+    CLR_REF.on('child_added', r => { if(!first) toast('📨 Новая заявка в клан: ' + r.val()); });
+    CLR_REF.once('value').then(() => { first = false; });
+  });
+};
+trAdd(`
+Подать заявку|Request to join|Подати заявку|Өтініш беру
+Отозвать заявку|Withdraw request|Відкликати заявку|Өтінішті қайтару
+Заявка отправлена|Request sent|Заявку надіслано|Өтініш жіберілді
+Заявки|Requests|Заявки|Өтініштер
+Новая заявка в клан|New clan join request|Нова заявка до клану|Кланға жаңа өтініш
+Или подай заявку:|Or send a request:|Або подай заявку:|Немесе өтініш бер:
+Участники|Members|Учасники|Қатысушылар
+Глава:|Leader:|Голова:|Басшы:
+чел.|members|осіб|адам
+Выгнать|Kick|Вигнати|Қуу
+из клана?|from the clan?|з клану?|кланнан?
+исключён|was kicked|виключено|шығарылды
+принят в клан|joined the clan|прийнято до клану|кланға қабылданды
+Сменить аватарку клана|Change clan avatar|Змінити аватарку клану|Клан аватарын өзгерту
+Аватарка клана обновлена|Clan avatar updated|Аватарку клану оновлено|Клан аватары жаңартылды
+Ты уже в клане|You are already in a clan|Ти вже в клані|Сен қазірдің өзінде кландасың
+Игрок уже вступил в другой клан|The player has already joined another clan|Гравець вже вступив до іншого клану|Ойыншы басқа кланға кіріп қойған
+Клан полон|The clan is full|Клан заповнений|Клан толы
+`);
+trAdd(`
+Дешёвые|Cheapest|Дешеві|Арзандар
+Дорогие|Most expensive|Дорогі|Қымбаттар
+Редкие|Rarest|Рідкісні|Сирек
+Обычные|Common|Звичайні|Қарапайым
+Новые|Newest|Нові|Жаңалар
+Именной|Named|Іменний|Атаулы
+Легенда|Legend|Легенда|Аңыз
+Божеств.|Divine|Божеств.|Құдайи
+Фулблат|Fullblat|Фулблат|Фулблат
+Зеркало|Mirror|Дзеркало|Айна
+Ничего не найдено|Nothing found|Нічого не знайдено|Ештеңе табылмады
+ваш лот|your lot|ваш лот|сенің лотың
+`);
+trAdd(`
+Дёшево!|Cheap!|Дешево!|Арзан!
+Находка|Rare find|Знахідка|Олжа
+Топ-лот|Top lot|Топ-лот|Топ-лот
+`);
 </script>
 </body>
 </html>
