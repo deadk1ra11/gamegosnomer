@@ -825,6 +825,7 @@ let authMode = 'login';
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 let audioCtx = null;
 function playSound(freq, duration) {
+const _n = Date.now(); if (_n - (window.__psT || 0) < 40) return; window.__psT = _n;
 const soundToggle = document.getElementById('sound-toggle');
 if (soundToggle && !soundToggle.checked) return;
 try {
@@ -837,6 +838,7 @@ gain.connect(audioCtx.destination);
 osc.start();
 gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
 osc.stop(audioCtx.currentTime + duration);
+osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch (e) {} };
 } catch (e) {}
 }
 function initRegionSelect() {
@@ -8228,7 +8230,7 @@ _flQ = requestAnimationFrame(() => {
 _flQ = 0;
 const c = rt.parentElement.querySelector('.region-country');
 if (!c) return;
-const f = FL[String(rt.innerText).charAt(0)];
+const f = FL[String(rt.textContent).charAt(0)];
 const h = f
 ? f[0] + ' <div class="flag" style="background:' + f[1] + '"></div>'
 : 'RUS <div class="flag"></div>';
@@ -8414,7 +8416,7 @@ shownN++;
 }
 function paint(v, idx){
 ours = formatMoney(v);
-tag.innerText = ours;
+tag.textContent = ours;
 tag.style.color = COL[ORDER[idx]];
 }
 function glow(idx){
@@ -8496,7 +8498,7 @@ new MutationObserver((recs) => {
 if (tag.style.display === 'none') { if (state !== 'idle') reset(); return; }
 if (!recs.some(r => r.type !== 'attributes')) return;
 const t = tag.innerText;
-const pt = document.getElementById('plate-text').innerText || '';
+const pt = document.getElementById('plate-text').textContent || '';
 if (state !== 'idle' && t === ours && pt === lastPlate) return;
 reset();
 lastPlate = pt;
@@ -14428,6 +14430,29 @@ trAdd(`
 Дёшево!|Cheap!|Дешево!|Арзан!
 Находка|Rare find|Знахідка|Олжа
 Топ-лот|Top lot|Топ-лот|Топ-лот
+`);
+// ===== 🔋 Лёгкий режим (1.5): меньше эффектов на слабых телефонах =====
+(function(){
+  const st = document.createElement('style');
+  st.textContent = 'body.lite *,body.lite *::before,body.lite *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important;text-shadow:none!important;box-shadow:none!important}';
+  document.head.appendChild(st);
+  let v = null;
+  try { v = localStorage.getItem('lite'); } catch(e){}
+  if (v === null) v = (navigator.deviceMemory && navigator.deviceMemory <= 4) ? '1' : '0';
+  window.LITE = v === '1';
+  document.body.classList.toggle('lite', window.LITE);
+  window.toggleLite = function(){
+    window.LITE = !window.LITE;
+    try { localStorage.setItem('lite', window.LITE ? '1' : '0'); } catch(e){}
+    document.body.classList.toggle('lite', window.LITE);
+    toast(window.LITE ? '🔋 Лёгкий режим включён' : '✨ Полные эффекты');
+  };
+  MORE_BTNS.push(['🔋', 'Лёгкий режим', window.toggleLite]);
+})();
+trAdd(`
+Лёгкий режим|Lite mode|Легкий режим|Жеңіл режим
+Лёгкий режим включён|Lite mode on|Легкий режим увімкнено|Жеңіл режим қосылды
+Полные эффекты|Full effects|Повні ефекти|Толық эффекттер
 `);
 </script>
 </body>
